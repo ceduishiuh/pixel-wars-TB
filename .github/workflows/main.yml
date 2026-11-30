@@ -1,0 +1,63 @@
+name: Build Offline Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build Pixel Arena 5v5 APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Capacitor dependencies
+        run: npm install
+
+      - name: Add Android platform
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Sync offline web assets
+        run: npx cap sync android
+
+      - name: Generate Android game icon & splash assets
+        run: npx @capacitor/assets generate --android
+
+      - name: Configure Android manifest, orientation & version
+        run: node scripts/configure-android.mjs
+
+      - name: Build offline Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Rename output APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk pixel-arena-5v5-v1.0.0.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-arena-5v5-offline-apk
+          path: pixel-arena-5v5-v1.0.0.apk
+          retention-days: 30
