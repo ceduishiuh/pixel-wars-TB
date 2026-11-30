@@ -27,11 +27,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Locate project or bootstrap from HTML
+      - name: Locate project, unzip archive, or bootstrap from HTML
         id: prep
         shell: bash
         run: |
           PKG_PATH=$(find . -maxdepth 4 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          if [ -z "$PKG_PATH" ]; then
+            ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" -not -path "*/node_modules/*" | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Found archive $ZIP_FILE — extracting automatically..."
+              mkdir -p _unpacked
+              unzip -o -q "$ZIP_FILE" -d _unpacked || python3 -m zipfile -e "$ZIP_FILE" _unpacked
+              PKG_PATH=$(find _unpacked -maxdepth 4 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+            fi
+          fi
           if [ -n "$PKG_PATH" ]; then
             WORKDIR=$(dirname "$PKG_PATH")
             echo "Found package.json in $WORKDIR"
@@ -42,7 +51,7 @@ jobs:
             if [ ! -f "www/index.html" ]; then
               HTML_FILE=$(find . -maxdepth 4 -name "*.html" -not -path "*/node_modules/*" | head -n 1)
               if [ -z "$HTML_FILE" ]; then
-                echo "::error::No package.json or .html game file found! Extract the downloaded ZIP and upload its files (package.json, capacitor.config.json, www/, assets/, scripts/) to your GitHub repository."
+                echo "::error::No .zip, package.json, or .html file found! Upload the downloaded .zip file directly to your GitHub repository."
                 exit 1
               fi
               cp "$HTML_FILE" www/index.html
