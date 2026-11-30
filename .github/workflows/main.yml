@@ -27,36 +27,113 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Locate project or bootstrap from HTML
+        id: prep
+        shell: bash
+        run: |
+          PKG_PATH=$(find . -maxdepth 4 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          if [ -n "$PKG_PATH" ]; then
+            WORKDIR=$(dirname "$PKG_PATH")
+            echo "Found package.json in $WORKDIR"
+          else
+            WORKDIR="."
+            echo "No package.json found — checking for HTML game file..."
+            mkdir -p www assets
+            if [ ! -f "www/index.html" ]; then
+              HTML_FILE=$(find . -maxdepth 4 -name "*.html" -not -path "*/node_modules/*" | head -n 1)
+              if [ -z "$HTML_FILE" ]; then
+                echo "::error::No package.json or .html game file found! Extract the downloaded ZIP and upload its files (package.json, capacitor.config.json, www/, assets/, scripts/) to your GitHub repository."
+                exit 1
+              fi
+              cp "$HTML_FILE" www/index.html
+              echo "Packaged $HTML_FILE into www/index.html"
+            fi
+            node -e '
+              const fs = require("fs");
+              fs.writeFileSync("package.json", JSON.stringify({
+                name: "pixel-arena-5v5",
+                version: "1.0.0",
+                private: true,
+                dependencies: { "@capacitor/core": "^6.2.0" },
+                devDependencies: {
+                  "@capacitor/android": "^6.2.0",
+                  "@capacitor/assets": "^3.0.5",
+                  "@capacitor/cli": "^6.2.0"
+                }
+              }, null, 2));
+              fs.writeFileSync("capacitor.config.json", JSON.stringify({
+                appId: "com.pixelarena.game",
+                appName: "Pixel Arena 5v5",
+                webDir: "www",
+                bundledWebRuntime: false,
+                backgroundColor: "#1b1226",
+                server: { androidScheme: "https" }
+              }, null, 2));
+            '
+          fi
+          echo "workdir=$WORKDIR" >> "$GITHUB_OUTPUT"
+
       - name: Install Capacitor dependencies
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: npm install
 
       - name: Add Android platform
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
 
       - name: Sync offline web assets
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: npx cap sync android
 
       - name: Generate Android game icon & splash assets
-        run: npx @capacitor/assets generate --android
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: |
+          if [ -f "assets/icon-only.png" ]; then
+            npx @capacitor/assets generate --android
+          else
+            ICON_FILE=$(find . -maxdepth 3 \( -name "*icon*.png" -o -name "*.png" \) -not -path "*/node_modules/*" -not -path "*/android/*" | head -n 1)
+            if [ -n "$ICON_FILE" ]; then
+              mkdir -p assets
+              cp "$ICON_FILE" assets/icon-only.png
+              npx @capacitor/assets generate --android || true
+            fi
+          fi
 
       - name: Configure Android manifest, orientation & version
-        run: node scripts/configure-android.mjs
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: |
+          if [ -f "scripts/configure-android.mjs" ]; then
+            node scripts/configure-android.mjs
+          else
+            node -e '
+              const fs = require("fs");
+              const mp = "android/app/src/main/AndroidManifest.xml";
+              if (fs.existsSync(mp) && "sensorLandscape" === "sensorLandscape") {
+                let m = fs.readFileSync(mp, "utf8");
+                if (!m.includes("android:screenOrientation")) {
+                  m = m.replace(/<activity([^>]*?)>/, "<activity$1 android:screenOrientation=\"sensorLandscape\">");
+                  fs.writeFileSync(mp, m);
+                }
+              }
+            '
+          fi
 
       - name: Build offline Android APK
-        working-directory: android
+        working-directory: ${{ steps.prep.outputs.workdir }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
       - name: Rename output APK
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: cp android/app/build/outputs/apk/debug/app-debug.apk pixel-arena-5v5-v1.0.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: pixel-arena-5v5-offline-apk
-          path: pixel-arena-5v5-v1.0.0.apk
+          path: ${{ steps.prep.outputs.workdir }}/pixel-arena-5v5-v1.0.0.apk
           retention-days: 30
